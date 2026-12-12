@@ -59,7 +59,7 @@ button,input,textarea,select{font:inherit}button{cursor:pointer}.shell{display:g
 <div class="field"><label for="sceneDuration">Duración estimada (segundos)</label><input id="sceneDuration" type="number" min="1" max="600" value="15"></div>
 <div class="actions"><button class="btn primary" type="submit" id="sceneSaveButton">Guardar escena</button><button class="btn" type="button" id="sceneCancelEdit">Cancelar edición</button><button class="btn" type="button" id="sceneClose">Cerrar escenas</button></div></form>
 <div class="sectionhead"><h3>Escenas guardadas</h3><span class="muted" id="sceneCount">0 escenas</span></div><div id="sceneList" class="projectlist"></div>
-<div class="sectionhead"><h3>Storyboard completo</h3><button class="btn primary" type="button" id="exportStoryboard">Exportar guion .txt</button></div><div id="storyboardSummary" class="projectlist"></div></div></section>
+<div class="sectionhead"><h3>Storyboard completo</h3><button class="btn" type="button" id="exportStoryboard">Exportar guion .txt</button></div><div id="storyboardSummary" class="projectlist"></div><div class="formbox" style="margin-top:18px;background:#0d0d0d"><div class="eyebrow">EDICIÓN CINEMATOGRÁFICA</div><h3 style="margin-top:6px">Crear video animado</h3><p class="notice">Une las imágenes generadas con movimientos de cámara y transiciones suaves. Se exporta en formato WebM, compatible con Chrome y Android.</p><div class="actions"><button class="btn primary" type="button" id="createAnimatedVideo">✦ Crear video de esta historia</button></div><p class="notice" id="videoRenderStatus" aria-live="polite">Genera primero las imágenes de las escenas que quieras incluir.</p><a id="animatedVideoDownload" class="btn" style="display:none;margin-top:8px" download="huaylulo-historia.webm">Descargar video</a></div></div></section>
 </main></div><div class="toast" id="toast"></div>
 <script>
 const $=s=>document.querySelector(s);const titles={home:["Tu próxima historia comienza aquí.","Convierte tus ideas en episodios cinematográficos."],create:["Dale vida a tu idea.","Construye el punto de partida de tu próximo episodio."],characters:["Personajes con identidad propia.","Conserva la esencia de cada personaje."],library:["Tu biblioteca creativa.","Todos tus proyectos en un solo lugar."],images:["Composición de imágenes.","Integra al Huaylulo en tus propias fotografías."]};
@@ -84,6 +84,64 @@ async function renderSceneImages(){const p=activeSceneProject();if(!p)return;for
 function deleteScene(id){if(!confirm('¿Eliminar esta escena?'))return;const p=activeSceneProject();if(!p)return;p.scenes=(p.scenes||[]).filter(x=>String(x.id)!==String(id));const all=getProjects(),n=all.findIndex(x=>String(x.id)===String(p.id));if(n>=0)all[n]=p;localStorage.setItem('huaylulo_projects',JSON.stringify(all));renderScenes();renderProjects();toast('Escena eliminada.')}
 $('#allProjects').addEventListener('click',e=>{const b=e.target.closest('[data-open-scenes]');if(b)openScenes(b.dataset.openScenes)});
 $('#sceneList').addEventListener('click',async e=>{const gen=e.target.closest('[data-generate-scene]'),dl=e.target.closest('[data-download-scene]');if(gen){await generateSceneImage(gen.dataset.generateScene);return}if(dl){await downloadSceneImage(dl.dataset.downloadScene);return}const edit=e.target.closest('[data-edit-scene]'),del=e.target.closest('[data-delete-scene]'),move=e.target.closest('[data-move-scene]');if(edit)editScene(edit.dataset.editScene);if(del)deleteScene(del.dataset.deleteScene);if(move){const p=activeSceneProject(),a=p?.scenes||[],i=Number(move.dataset.sceneIndex),j=i+Number(move.dataset.moveScene);if(j>=0&&j<a.length){[a[i],a[j]]=[a[j],a[i]];p.scenes=a;const all=getProjects(),k=all.findIndex(x=>String(x.id)===String(p.id));if(k>=0)all[k]=p;localStorage.setItem('huaylulo_projects',JSON.stringify(all));renderScenes();renderProjects()}}});
+
+async function createAnimatedStoryVideo(){
+ const p=activeSceneProject();if(!p)return;
+ const button=$('#createAnimatedVideo'),status=$('#videoRenderStatus'),download=$('#animatedVideoDownload');
+ const scenes=(p.scenes||[]).filter(x=>x&&x.id);
+ if(!scenes.length){toast('Esta historia todavía no tiene escenas.');return}
+ if(!window.MediaRecorder||!HTMLCanvasElement.prototype.captureStream){toast('Este navegador no permite exportar video. Prueba con Chrome actualizado.');return}
+ const ready=[];
+ for(const scene of scenes){try{const blob=await getSceneImage(scene.id);if(blob)ready.push({scene,blob})}catch{}}
+ if(!ready.length){toast('Primero genera al menos una imagen de escena.');return}
+ const mime=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+ if(!mime){toast('Tu navegador no ofrece un formato de video compatible.');return}
+ button.disabled=true;button.textContent='Preparando video…';download.style.display='none';
+ let stream=null,recorder=null;
+ try{
+  const canvas=document.createElement('canvas');canvas.width=720;canvas.height=1280;
+  const ctx=canvas.getContext('2d',{alpha:false});ctx.fillStyle='#090909';ctx.fillRect(0,0,canvas.width,canvas.height);
+  stream=canvas.captureStream(24);const chunks=[];recorder=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:4500000});
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  const stopped=new Promise((resolve,reject)=>{recorder.onstop=resolve;recorder.onerror=()=>reject(new Error('Falló la grabación del video.'))});
+  recorder.start(1000);
+  const waitFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+  const drawCover=(img,progress,cam)=>{
+   const cw=canvas.width,ch=canvas.height,scale=Math.max(cw/img.width,ch/img.height),baseW=img.width*scale,baseH=img.height*scale;
+   let zoom=1,dx=0,dy=0;
+   if(cam.includes('Acercamiento'))zoom=1+0.18*progress;
+   else if(cam.includes('Alejamiento'))zoom=1.18-0.18*progress;
+   else zoom=1.08;
+   if(cam.includes('izquierda a derecha'))dx=(cw-baseW*zoom)*progress;
+   else if(cam.includes('derecha a izquierda'))dx=(cw-baseW*zoom)*(1-progress);
+   else if(cam.includes('lateral')||cam.includes('seguimiento'))dx=(cw-baseW*zoom)*(0.5+0.5*Math.sin(progress*Math.PI));
+   else dx=(cw-baseW*zoom)/2;
+   dy=(ch-baseH*zoom)/2;
+   if(cam.includes('suave')){zoom=1.02+0.08*progress;dx=(cw-baseW*zoom)/2+Math.sin(progress*Math.PI*2)*18;dy=(ch-baseH*zoom)/2}
+   ctx.fillStyle='#090909';ctx.fillRect(0,0,cw,ch);ctx.drawImage(img,dx,dy,baseW*zoom,baseH*zoom);
+  };
+  for(let i=0;i<ready.length;i++){
+   const item=ready[i];status.textContent='Preparando escena '+(i+1)+' de '+ready.length+'…';
+   const img=await createImageBitmap(item.blob);
+   const seconds=Math.max(2,Math.min(30,Number(item.scene.duration)||6));const start=performance.now(),duration=seconds*1000;
+   while(performance.now()-start<duration){
+    const progress=Math.min(1,(performance.now()-start)/duration);drawCover(img,progress,String(item.scene.camera||'Movimiento cinematográfico suave'));
+    status.textContent='Renderizando escena '+(i+1)+' de '+ready.length+' · '+Math.round(progress*100)+'%';
+    await waitFrame();
+   }
+   drawCover(img,1,String(item.scene.camera||'Movimiento cinematográfico suave'));img.close();
+  }
+  status.textContent='Finalizando archivo de video…';recorder.stop();await stopped;
+  const videoBlob=new Blob(chunks,{type:mime});if(!videoBlob.size)throw new Error('El video quedó vacío.');
+  if(download.dataset.url)URL.revokeObjectURL(download.dataset.url);
+  const url=URL.createObjectURL(videoBlob);download.href=url;download.dataset.url=url;download.download=(p.title||'huaylulo-historia').replace(/[^a-z0-9-_]/gi,'_')+'.webm';download.style.display='inline-flex';
+  status.textContent='Video listo: '+ready.length+' escenas · '+(videoBlob.size/1024/1024).toFixed(1)+' MB. Pulsa Descargar video.';
+  toast('¡Video animado creado!');
+ }catch(err){if(recorder&&recorder.state!=='inactive')recorder.stop();status.textContent=err.message||'No se pudo crear el video.';toast(status.textContent)}
+ finally{if(stream)stream.getTracks().forEach(t=>t.stop());button.disabled=false;button.textContent='✦ Crear video de esta historia'}
+}
+$('#createAnimatedVideo').addEventListener('click',createAnimatedStoryVideo);
+
 $('#exportStoryboard').addEventListener('click',()=>{const p=activeSceneProject();if(!p)return;const a=p.scenes||[];if(!a.length){toast('Agrega escenas antes de exportar.');return}const lines=['HUAYLULO AI STUDIO','GUION AUDIOVISUAL: '+p.title,'Duración objetivo: '+p.duration,'Personajes: '+(p.characters||[]).map(c=>c.name).join(', '),''];a.forEach((x,i)=>{lines.push('ESCENA '+(i+1)+': '+x.title,'Lugar: '+(x.place||'No definido'),'Duración: '+x.duration+' segundos','Acción: '+x.action,'Personajes: '+(x.characters||[]).map(c=>c.name).join(', '),'Diálogo ('+(x.speakerName||'Narración')+'): '+(x.dialogue||'Sin diálogo'),'Plano: '+(x.shot||'Plano general'),'Cámara: '+(x.camera||'Cámara fija'),'Sonido: '+(x.sound||'Sin indicaciones'),'Indicaciones visuales: '+(x.visual||'Sin indicaciones'),'')});const blob=new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),aTag=document.createElement('a');aTag.href=url;aTag.download=(p.title||'guion').replace(/[^a-z0-9-_]/gi,'_')+'-storyboard.txt';aTag.click();URL.revokeObjectURL(url);toast('Guion audiovisual exportado.')});
 $('#sceneCancelEdit').addEventListener('click',resetSceneForm);
 $('#saveWorkerUrl').addEventListener('click',()=>{const value=$('#imageWorkerUrl').value.trim().replace(/\/$/,'');if(!value.startsWith('https://')){toast('Pega una dirección HTTPS válida.');return}localStorage.setItem('huaylulo_worker_url',value);$('#workerStatus').textContent='Dirección guardada en este dispositivo.';toast('Conexión guardada.')});
